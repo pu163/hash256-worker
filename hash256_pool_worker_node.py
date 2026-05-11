@@ -14,7 +14,10 @@ from hash256_pool_worker import configure_socks_proxy, http_json
 
 
 SEARCHED_RE = re.compile(r"searched\s+([\d,]+)\s+hashes,\s+([\d,]+)\s+H/s")
-EVENT_RE = re.compile(r"FOUND nonce|report result|error:|stale proof|BUNDLE|tx hash|status")
+EVENT_RE = re.compile(
+    r"FOUND nonce|report result|error:|stale proof|stale report|"
+    r"job update|job changed|BUNDLE|tx hash|status"
+)
 
 
 class DeviceProcess:

@@ -136,6 +136,17 @@ def main():
             }
             result = http_json(args.server.rstrip("/") + "/found", report, token=args.token, timeout=180)
             print(f"[worker] report result: {result}")
+            if result.get("status") == "stale" and result.get("job"):
+                with lock:
+                    old = state.get("job") or {}
+                    state["job"] = result["job"]
+                stop_event.set()
+                print(
+                    "[worker] stale report; switched to server job "
+                    f"v{old.get('version')}->{result['job'].get('version')} "
+                    f"epoch={result['job'].get('epoch')}",
+                    flush=True,
+                )
             time.sleep(args.idle_delay)
         except KeyboardInterrupt:
             raise
