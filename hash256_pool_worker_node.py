@@ -14,6 +14,9 @@ from hash256_pool_worker import configure_socks_proxy, http_json
 
 
 SEARCHED_RE = re.compile(r"searched\s+([\d,]+)\s+hashes,\s+([\d,]+)\s+H/s")
+JOB_RE = re.compile(r"\[worker\]\s+\S+\s+job v=(\d+)\s+epoch=(\d+)")
+JOB_UPDATE_RE = re.compile(r"\[worker\]\s+job update v\S+->(\d+)\s+epoch=(\d+)")
+STALE_JOB_RE = re.compile(r"\[worker\]\s+stale report; switched to server job v\S+->(\d+)\s+epoch=(\d+)")
 EVENT_RE = re.compile(
     r"FOUND nonce|report result|error:|stale proof|stale report|"
     r"job update|job changed|BUNDLE|tx hash|status"
@@ -25,6 +28,8 @@ class DeviceProcess:
         self.device = device
         self.args = args
         self.hashrate = 0.0
+        self.job_version = None
+        self.job_epoch = None
         self.last_line = ""
         self.last_event = ""
         cmd = [
@@ -61,6 +66,10 @@ class DeviceProcess:
             match = SEARCHED_RE.search(line)
             if match:
                 self.hashrate = float(match.group(2).replace(",", ""))
+            job_match = JOB_RE.search(line) or JOB_UPDATE_RE.search(line) or STALE_JOB_RE.search(line)
+            if job_match:
+                self.job_version = int(job_match.group(1))
+                self.job_epoch = int(job_match.group(2))
             if EVENT_RE.search(line):
                 self.last_event = line
                 print(f"[gpu{self.device}] {line}", flush=True)
@@ -74,11 +83,18 @@ class DeviceProcess:
 
 
 def post_heartbeat(args, devices):
+    device_jobs = {
+        str(dev.device): {"version": dev.job_version, "epoch": dev.job_epoch}
+        for dev in devices
+        if dev.job_version is not None
+    }
     report = {
         "worker": args.worker,
         "devices": [dev.device for dev in devices],
         "hashrate": sum(dev.hashrate for dev in devices),
         "device_hashrates": {str(dev.device): dev.hashrate for dev in devices},
+        "job_versions": sorted({dev.job_version for dev in devices if dev.job_version is not None}),
+        "device_jobs": device_jobs,
         "events": {str(dev.device): dev.last_event for dev in devices if dev.last_event},
     }
     return http_json(args.server.rstrip("/") + "/heartbeat", report, token=args.token)
