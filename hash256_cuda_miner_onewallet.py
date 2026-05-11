@@ -311,6 +311,35 @@ def gwei_to_wei(value):
     return int(float(value) * 1_000_000_000)
 
 
+def wei_to_gwei(value):
+    return float(value) / 1_000_000_000
+
+
+def suggested_priority_fee(w3):
+    try:
+        value = w3.eth.max_priority_fee
+        if value:
+            return int(value)
+    except Exception:
+        pass
+
+    try:
+        history = w3.eth.fee_history(5, "latest", [50, 75, 90])
+        rewards = []
+        for block_rewards in history.get("reward", []):
+            for reward in block_rewards:
+                value = int(reward, 16) if isinstance(reward, str) else int(reward)
+                if value > 0:
+                    rewards.append(value)
+        if rewards:
+            rewards.sort()
+            return rewards[min(len(rewards) - 1, max(0, int(len(rewards) * 0.75)))]
+    except Exception:
+        pass
+
+    return gwei_to_wei(3)
+
+
 def build_fee_fields(w3, args, attempt=0):
     bump = 1.0 + args.fee_bump * attempt
     if args.gas_price_gwei is not None:
@@ -319,13 +348,30 @@ def build_fee_fields(w3, args, attempt=0):
     base_fee = latest.get("baseFeePerGas")
     if base_fee is None:
         return {"gasPrice": int(w3.eth.gas_price * bump)}
-    priority = int(gwei_to_wei(args.priority_gwei) * bump)
+    if getattr(args, "auto_gas", False):
+        suggested = suggested_priority_fee(w3)
+        floor = gwei_to_wei(getattr(args, "priority_gwei", 3.0))
+        priority = int(max(suggested, floor) * bump)
+        max_priority_gwei = getattr(args, "max_priority_gwei", None)
+        if max_priority_gwei is not None:
+            priority = min(priority, gwei_to_wei(max_priority_gwei))
+    else:
+        priority = int(gwei_to_wei(args.priority_gwei) * bump)
     if args.max_fee_gwei is not None:
         max_fee = gwei_to_wei(args.max_fee_gwei)
+        if max_fee > base_fee:
+            priority = min(priority, max_fee - int(base_fee))
     else:
         max_fee = int(base_fee * args.max_fee_multiplier) + priority
     if max_fee < priority:
         max_fee = priority
+    if getattr(args, "auto_gas", False):
+        print(
+            "fee         : "
+            f"base={wei_to_gwei(base_fee):.3f}g "
+            f"priority={wei_to_gwei(priority):.3f}g "
+            f"max={wei_to_gwei(max_fee):.3f}g"
+        )
     return {"maxFeePerGas": max_fee, "maxPriorityFeePerGas": priority}
 
 
@@ -464,6 +510,12 @@ def mine_cuda(challenge, target, args):
     print(f"launch      : blocks={blocks} threads={threads} loops={loops}")
 
     while True:
+        stop_event = getattr(args, "stop_event", None)
+        if stop_event is not None and stop_event.is_set():
+            elapsed = max(time.time() - started, 1e-9)
+            print(f"job changed  : stopping current CUDA job after {total:,} hashes, {total / elapsed:,.0f} H/s")
+            return None, None
+
         d_found.fill(0)
         try:
             kernel(
